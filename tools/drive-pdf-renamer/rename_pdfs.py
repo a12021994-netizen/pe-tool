@@ -213,10 +213,37 @@ def build_filename(template: str, code: str, name: str, yyyymm: str, display_nam
     )
 
 
+def move_files(service, file_ids: str, target_folder_id: str, dry_run: bool) -> None:
+    ids = [i.strip() for i in file_ids.split(",") if i.strip()]
+    print(f"只搬移模式：{len(ids)} 個檔案 -> 資料夾 {target_folder_id}")
+    for file_id in ids:
+        f = service.files().get(fileId=file_id, fields="id, name, parents").execute()
+        parents = f.get("parents", [])
+        if target_folder_id in parents:
+            print(f"[略過] {f['name']}：已經在目的資料夾")
+            continue
+        print(f"{f['name']}  搬到目的資料夾")
+        if not dry_run:
+            service.files().update(
+                fileId=file_id,
+                addParents=target_folder_id,
+                removeParents=",".join(parents),
+                fields="id, parents",
+            ).execute()
+    if dry_run:
+        print("這是 dry-run，沒有真的更動 Google Drive 上的任何檔案。")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-folder-id", required=True, help="放原始 PDF 的資料夾 ID")
     parser.add_argument("--target-folder-id", required=True, help="改名完要搬過去的資料夾 ID")
+    parser.add_argument(
+        "--move-file-ids",
+        default="",
+        help="只把這些檔案（逗號分隔的檔案 ID）搬到目的資料夾，不改名、不看來源資料夾；"
+        "用來把搬錯地方的檔案移回去",
+    )
     parser.add_argument(
         "--config",
         default=DEFAULT_CONFIG,
@@ -228,6 +255,10 @@ def main() -> None:
         help="只印出預計的改名結果，不會真的呼叫 Drive API 更動檔案",
     )
     args = parser.parse_args()
+
+    if args.move_file_ids.strip():
+        move_files(get_drive_service(), args.move_file_ids, args.target_folder_id, args.dry_run)
+        return
 
     config = load_config(args.config)
     brokers = config["brokers"]
