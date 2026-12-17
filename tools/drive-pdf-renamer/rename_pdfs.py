@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
 """將 Google Drive 資料夾內的投顧報告 PDF 依內容重新命名，並搬移到目的資料夾。
 
-命名規則：股票代碼-股票名稱-YYYYMM-券商名稱.pdf
+命名規則由設定檔的 filename_template 決定，台股預設是
+股票代碼-股票名稱-YYYYMM-券商名稱.pdf，美股（brokers_us.yaml）是
+股票代碼-YYYYMM-券商名稱.pdf。
 
 用法：
     python rename_pdfs.py \
         --source-folder-id <來源資料夾ID> \
         --target-folder-id <目的資料夾ID> \
+        [--config brokers_us.yaml] \
         [--dry-run]
 
 需要環境變數 GDRIVE_SA_KEY，內容是 Google service account 的 JSON 金鑰全文。
-券商辨識與擷取規則放在同目錄的 brokers.yaml，之後要支援新券商只要改設定檔即可。
+券商辨識與擷取規則放在同目錄的設定檔：台股是 brokers.yaml，美股是
+brokers_us.yaml，兩邊各自獨立，之後要支援新券商只要改對應的設定檔即可。
 """
 from __future__ import annotations
 
@@ -29,7 +33,9 @@ from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseDownload
 
 SCOPES = ["https://www.googleapis.com/auth/drive"]
-CONFIG_PATH = Path(__file__).parent / "brokers.yaml"
+CONFIG_DIR = Path(__file__).parent
+DEFAULT_CONFIG = "brokers.yaml"
+DEFAULT_TEMPLATE = "{code}-{name}-{yyyymm}-{broker}.pdf"
 
 
 def get_drive_service():
@@ -41,10 +47,20 @@ def get_drive_service():
     return build("drive", "v3", credentials=creds, cache_discovery=False)
 
 
-def load_brokers() -> list[dict]:
-    with open(CONFIG_PATH, encoding="utf-8") as f:
+def load_config(config_name: str) -> dict:
+    """讀取設定檔。除了 brokers 清單之外，還可以有：
+    - filename_template：新檔名格式，可用 {code} {name} {yyyymm} {broker}，
+      省略時用台股的「代碼-名稱-年月-券商」
+    - already_named_pattern：符合這個正規表示式的檔名視為「已經改好名」，
+      直接略過、不下載 PDF（給來源跟目的是同一個資料夾的情況用，例如美股）
+    """
+    path = Path(config_name)
+    if not path.is_absolute():
+        path = CONFIG_DIR / path
+    with open(path, encoding="utf-8") as f:
         data = yaml.safe_load(f)
-    return data["brokers"]
+    data.setdefault("filename_template", DEFAULT_TEMPLATE)
+    return data
 
 
 def list_pdfs(service, folder_id: str) -> list[dict]:
@@ -167,7 +183,8 @@ def extract_fields(content_text: str, filename: str, broker: dict) -> tuple[str,
     extract = broker["extract"]
 
     code = extract_one(text, extract["code"])
-    name = extract_one(text, extract["name"])
+    # 美股檔名不含股票名稱，該市場的設定檔可以不寫 extract.name
+    name = extract_one(text, extract["name"]) if "name" in extract else ""
     if code is None or name is None:
         return None
 
@@ -190,8 +207,10 @@ def sanitize(part: str) -> str:
     return re.sub(r'[\\/:*?"<>|]', "", part).strip()
 
 
-def build_filename(code: str, name: str, yyyymm: str, display_name: str) -> str:
-    return f"{sanitize(code)}-{sanitize(name)}-{yyyymm}-{sanitize(display_name)}.pdf"
+def build_filename(template: str, code: str, name: str, yyyymm: str, display_name: str) -> str:
+    return template.format(
+        code=sanitize(code), name=sanitize(name), yyyymm=yyyymm, broker=sanitize(display_name)
+    )
 
 
 def main() -> None:
@@ -199,23 +218,36 @@ def main() -> None:
     parser.add_argument("--source-folder-id", required=True, help="放原始 PDF 的資料夾 ID")
     parser.add_argument("--target-folder-id", required=True, help="改名完要搬過去的資料夾 ID")
     parser.add_argument(
+        "--config",
+        default=DEFAULT_CONFIG,
+        help="券商規則設定檔：台股 brokers.yaml（預設）、美股 brokers_us.yaml",
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="只印出預計的改名結果，不會真的呼叫 Drive API 更動檔案",
     )
     args = parser.parse_args()
 
-    brokers = load_brokers()
+    config = load_config(args.config)
+    brokers = config["brokers"]
+    template = config["filename_template"]
+    already_named = config.get("already_named_pattern")
+    # 規則全部都只看檔名的話（例如美股目前只有永豐），就不用下載 PDF 內容
+    needs_content = any(b.get("source") != "filename" for b in brokers)
     service = get_drive_service()
 
     files = list_pdfs(service, args.source_folder_id)
-    print(f"在來源資料夾找到 {len(files)} 個 PDF")
+    print(f"設定檔：{args.config}；在來源資料夾找到 {len(files)} 個 PDF")
 
-    ok, skipped = 0, 0
+    ok, skipped, done_before = 0, 0, 0
     for f in files:
         file_id, old_name = f["id"], f["name"]
+        if already_named and re.search(already_named, old_name):
+            done_before += 1
+            continue
         try:
-            text = extract_report_text(service, file_id)
+            text = extract_report_text(service, file_id) if needs_content else ""
         except Exception as exc:  # noqa: BLE001
             print(f"[略過] {old_name}：讀取 PDF 內容失敗（{exc}）")
             skipped += 1
@@ -234,21 +266,27 @@ def main() -> None:
             continue
 
         code, name, yyyymm = fields
-        new_name = build_filename(code, name, yyyymm, broker["display_name"])
+        new_name = build_filename(template, code, name, yyyymm, broker["display_name"])
         print(f"{old_name}  ->  {new_name}")
 
         if not args.dry_run:
-            old_parents = ",".join(f.get("parents", []))
-            service.files().update(
-                fileId=file_id,
-                body={"name": new_name},
-                addParents=args.target_folder_id,
-                removeParents=old_parents,
-                fields="id, name, parents",
-            ).execute()
+            parents = f.get("parents", [])
+            if args.target_folder_id in parents:
+                # 來源跟目的是同一個資料夾（例如美股），只改名、不搬移
+                service.files().update(
+                    fileId=file_id, body={"name": new_name}, fields="id, name"
+                ).execute()
+            else:
+                service.files().update(
+                    fileId=file_id,
+                    body={"name": new_name},
+                    addParents=args.target_folder_id,
+                    removeParents=",".join(parents),
+                    fields="id, name, parents",
+                ).execute()
         ok += 1
 
-    print(f"\n完成：{ok} 個處理成功，{skipped} 個略過。")
+    print(f"\n完成：{ok} 個處理成功，{skipped} 個略過，{done_before} 個原本就已改好名。")
     if args.dry_run:
         print("這是 dry-run，沒有真的更動 Google Drive 上的任何檔案。")
 

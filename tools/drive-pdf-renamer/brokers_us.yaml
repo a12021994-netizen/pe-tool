@@ -1,0 +1,35 @@
+# 美股報告的券商規則設定檔
+#
+# 跟台股的 brokers.yaml 完全分開：格式說明（match / source / extract / date
+# style）都一樣，請看 brokers.yaml 開頭的註解。差別只有：
+#   - 新檔名格式是「股票代碼-YYYYMM-券商名稱.pdf」（例如 AVGO-202612-永豐.pdf），
+#     沒有股票名稱，所以 extract 只需要 code 跟 date
+#   - display_name 跟台股不一定一樣（例如永豐在台股檔名是「永豐金」，美股
+#     資料夾一直以來都用「永豐」）
+#   - 美股的來源資料夾跟目的資料夾是同一個，資料夾裡已經改好名的檔案會被
+#     already_named_pattern 認出來直接略過，不會重複處理
+#
+# 目前只有永豐投顧，是拿 2026/12 的 AVGO、CIEN、ORCL 三份實際檔名驗證過的。
+# 其他券商（中信、元大、富邦、凱基、統一…）的美股報告還沒有規則，遇到會
+# 印出「沒有任何券商規則命中」並略過，不會亂改。
+
+filename_template: "{code}-{yyyymm}-{broker}.pdf"
+
+# 已改好名的檔名長這樣：AVGO-202612-永豐.pdf、PLTR-202611-富邦-2.pdf
+already_named_pattern: '^[A-Z][A-Z0-9.]*-\d{6}-[^-]+(-\d+)?\.pdf$'
+
+brokers:
+  - name: 永豐投顧
+    display_name: 永豐
+    # 檔名格式：「永豐投顧_Broadcom (AVGO US)財報點評︱標題 20261211.PDF」，
+    # 代碼跟日期都在原始檔名裡，直接解析檔名，不用讀 PDF 內容。
+    source: filename
+    match:
+      contains:
+        - "永豐投顧_"
+    extract:
+      code:
+        pattern: '永豐投顧_[^\(]*\(\s*([A-Z][A-Z0-9.]*)\s+US\s*\)'
+      date:
+        style: compact
+        pattern: '(\d{4})(\d{2})(\d{2})\.[A-Za-z]+$'
