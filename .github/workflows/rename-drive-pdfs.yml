@@ -18,8 +18,12 @@ on:
         description: "來源資料夾 ID（放未更名 PDF 的資料夾，如「未更名」）"
         required: true
       target_folder_id:
-        description: "目的資料夾 ID（改完名要搬過去的資料夾，如「投顧報告資料庫」）"
+        description: "目的資料夾 ID（改完名要搬過去的資料夾，台股是「未讀取」）"
         required: true
+      move_file_ids:
+        description: "（選填）只搬移這些檔案 ID（逗號分隔）到目的資料夾，不改名；來源資料夾會被忽略"
+        required: false
+        default: ""
       dry_run:
         description: "true = 只預覽改名結果，不真的更動 Google Drive"
         required: true
@@ -53,6 +57,9 @@ jobs:
           ARGS="--source-folder-id ${{ inputs.source_folder_id }} --target-folder-id ${{ inputs.target_folder_id }}"
           if [ "${{ inputs.market }}" = "us" ]; then
             ARGS="$ARGS --config brokers_us.yaml"
+          fi
+          if [ -n "${{ inputs.move_file_ids }}" ]; then
+            ARGS="$ARGS --move-file-ids ${{ inputs.move_file_ids }}"
           fi
           if [ "${{ inputs.dry_run }}" = "true" ]; then
             ARGS="$ARGS --dry-run"
