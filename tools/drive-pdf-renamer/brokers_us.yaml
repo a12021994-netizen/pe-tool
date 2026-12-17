@@ -1,0 +1,134 @@
+# 美股報告的券商規則設定檔
+#
+# 跟台股的 brokers.yaml 完全分開：格式說明（match / source / extract / date
+# style）都一樣，請看 brokers.yaml 開頭的註解。差別只有：
+#   - 新檔名格式是「股票代碼-YYYYMM-券商名稱.pdf」（例如 AVGO-202612-永豐.pdf），
+#     沒有股票名稱，所以 extract 只需要 code 跟 date
+#   - display_name 跟台股不一定一樣（例如永豐在台股檔名是「永豐金」，美股
+#     資料夾一直以來都用「永豐」）
+#   - 美股的來源資料夾跟目的資料夾是同一個，資料夾裡已經改好名的檔案會被
+#     already_named_pattern 認出來直接略過，不會重複處理
+#
+# 比照台股，涵蓋永豐、中信、元大、富邦、凱基、統一六家，每家都拿美股資料夾
+# 裡至少兩份實際報告驗證過（2026/08～2026/12）。沒有規則的券商遇到會印出
+# 「沒有任何券商規則命中」並略過，不會亂改。
+#
+# 各家用研究員信箱網域當辨識關鍵字，因為報告內文常常會順帶提到其他券商名稱
+# （例如富邦報告寫「高於富邦預估」、元大報告列出台股供應鏈），信箱網域比
+# 公司名稱更不會誤判。
+
+filename_template: "{code}-{yyyymm}-{broker}.pdf"
+
+# 已改好名的檔名長這樣：AVGO-202612-永豐.pdf、PLTR-202611-富邦-2.pdf
+already_named_pattern: '^[A-Z][A-Z0-9.]*-\d{6}-[^-]+(-\d+)?\.pdf$'
+
+brokers:
+  - name: 永豐投顧
+    display_name: 永豐
+    # 檔名格式：「永豐投顧_Broadcom (AVGO US)財報點評︱標題 20261211.PDF」，
+    # 代碼跟日期都在原始檔名裡，直接解析檔名，不用讀 PDF 內容。
+    source: filename
+    match:
+      contains:
+        - "永豐投顧_"
+    extract:
+      code:
+        pattern: '永豐投顧_[^\(]*\(\s*([A-Z][A-Z0-9.]*)\s+US\s*\)'
+      date:
+        style: compact
+        pattern: '(\d{4})(\d{2})(\d{2})\.[A-Za-z]+$'
+
+  - name: 永豐投顧（內文）
+    display_name: 永豐
+    # 原始檔名不是「永豐投顧_…」格式時的備用規則，改讀 PDF 內文。
+    # 內文格式：「美股點評\n2026/11/9\n出刊原因 Astera Labs (ALAB US)」，
+    # 代碼括號裡有時候會多一個空格，例如「Datadog (DDOG US )」。
+    match:
+      contains:
+        - "SinoPac"
+        - "永豐投顧"
+    extract:
+      code:
+        pattern: '\(\s*([A-Z][A-Z0-9.]*)\s+US\s*\)'
+      date:
+        style: slash
+        pattern: '(\d{4})/(\d{1,2})/(\d{1,2})'
+
+  - name: 中信投顧
+    display_name: 中信
+    # 內文格式：「美股個股報告\n2026/08/27\nIC 設計 維持評等\nNVIDIA (NVDA) 買進(Buy)」，
+    # 代碼括號後面緊接評等。上一行有時候會有「調升評等(UG)」這種同樣是大寫
+    # 英文的括號，所以要求括號後面接評等字樣，避免把 UG 誤當成代碼。
+    match:
+      contains:
+        - "ctbcsis.com"
+        - "中信投顧"
+    extract:
+      code:
+        pattern: '\(([A-Z][A-Z0-9.]{0,6})\)\s*(?:買進|中立|賣出|持有|區間|未評等|Buy|Hold|Sell|Neutral)'
+      date:
+        style: slash
+        pattern: '(\d{4})/(\d{1,2})/(\d{1,2})'
+
+  - name: 元大投顧
+    display_name: 元大
+    # 內文格式：「2026年10月29日 • 國際股市快訊\nMicrosoft\n(MSFT US;未評等)」。
+    # 第一頁下方會列出台股供應鏈（例如「廣達 2382 TT」），所以美股跟台股
+    # 的元大規則一定要分開放。
+    match:
+      contains:
+        - "yuanta.com"
+        - "元大投顧"
+    extract:
+      code:
+        pattern: '\(([A-Z][A-Z0-9.]*)\s+US\s*[;)]'
+      date:
+        style: cjk
+        pattern: '(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日'
+
+  - name: 富邦投顧
+    display_name: 富邦
+    # 內文格式：「Fubon Research Palantir (PLTR US)\n2026 年 11 月 3 日」，
+    # 也有「FubonResearch 博通 Broadcom (AVGO US)\n2026年 9月3日」這種
+    # 中英文名稱並列、空格不一致的寫法。
+    match:
+      contains:
+        - "fubon.com"
+        - "富邦投顧"
+    extract:
+      code:
+        pattern: '\(([A-Z][A-Z0-9.]*)\s+US\s*\)'
+      date:
+        style: cjk
+        pattern: '(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日'
+
+  - name: 凱基投顧
+    display_name: 凱基
+    # 內文格式：「Tesla\n(TSLA.O/TSLA US)」或「Nvidia\n(NVDA.O/ NVDA US)」，
+    # 抓斜線後面那個代碼。第一頁的「收盤價 October 21」沒有年份，報告日期
+    # 用每頁頁尾的「十月 22, 2026」（跟台股凱基一樣的中文月份格式）。
+    match:
+      contains:
+        - "kgi.com"
+        - "凱基投顧"
+    extract:
+      code:
+        pattern: '/\s*([A-Z][A-Z0-9.]*)\s+US\s*\)'
+      date:
+        style: cjk_month
+        pattern: '([一二三四五六七八九十]+月)\s*(\d{1,2}),\s*(\d{4})'
+
+  - name: 統一投顧
+    display_name: 統一
+    # 內文格式：「2026/10/21 海外投資\n飛機及零件\nGE 航太(GE.US)」，
+    # 代碼跟 US 中間是「.」不是空格。
+    match:
+      contains:
+        - "uni-psg.com"
+        - "統一投顧"
+    extract:
+      code:
+        pattern: '\(([A-Z][A-Z0-9]*)\.US\)'
+      date:
+        style: slash
+        pattern: '(\d{4})/(\d{1,2})/(\d{1,2})'
