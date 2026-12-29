@@ -54,6 +54,11 @@ _default_extract: &default_extract
     style: slash
     pattern: '(\d{4})[/／](\d{1,2})[/／](\d{1,2})'
 
+# 股票名稱對照表：不同券商對同一家公司的寫法不一樣時，統一成左邊報告寫法
+# 對應到右邊的名稱，讓同一支股票的檔名一致。
+name_aliases:
+  華擎科技: 華擎   # 凱基報告寫「華擎科技」，資料庫一直用「華擎」
+
 brokers:
   - name: 國泰期貨
     display_name: 國泰
