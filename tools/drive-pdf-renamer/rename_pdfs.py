@@ -51,6 +51,8 @@ def load_config(config_name: str) -> dict:
     """讀取設定檔。除了 brokers 清單之外，還可以有：
     - filename_template：新檔名格式，可用 {code} {name} {yyyymm} {broker}，
       省略時用台股的「代碼-名稱-年月-券商」
+    - name_aliases：股票名稱對照表，例如 {華擎科技: 華擎}，讓不同券商對同一家
+      公司的不同寫法統一成同一個名稱
     - already_named_pattern：符合這個正規表示式的檔名視為「已經改好名」，
       直接略過、不下載 PDF（給來源跟目的是同一個資料夾的情況用，例如美股）
     """
@@ -263,6 +265,7 @@ def main() -> None:
     config = load_config(args.config)
     brokers = config["brokers"]
     template = config["filename_template"]
+    aliases = config.get("name_aliases") or {}
     already_named = config.get("already_named_pattern")
     # 規則全部都只看檔名的話（例如美股目前只有永豐），就不用下載 PDF 內容
     needs_content = any(b.get("source") != "filename" for b in brokers)
@@ -297,6 +300,7 @@ def main() -> None:
             continue
 
         code, name, yyyymm = fields
+        name = aliases.get(name, name)
         new_name = build_filename(template, code, name, yyyymm, broker["display_name"])
         print(f"{old_name}  ->  {new_name}")
 
