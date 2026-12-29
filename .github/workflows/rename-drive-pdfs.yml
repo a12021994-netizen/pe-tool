@@ -1,19 +1,20 @@
 name: Rename Drive PDFs
 
 # 手動觸發：到 GitHub 的 Actions 頁籤選這個 workflow，按「Run workflow」，
-# 選台股或美股、填入來源/目的資料夾 ID 後執行。台股跟美股的券商規則分開放在
-# brokers.yaml 跟 brokers_us.yaml。
+# 選台股、美股或產業報告，填入來源/目的資料夾 ID 後執行。三種的券商規則分開
+# 放在 brokers.yaml、brokers_us.yaml、brokers_industry.yaml。
 on:
   workflow_dispatch:
     inputs:
       market:
-        description: "市場：tw = 台股（改名並搬到目的資料夾），us = 美股（來源/目的填同一個美股資料夾，只改名）"
+        description: "市場：tw = 台股（改名並搬到目的資料夾），us = 美股（來源/目的填同一個美股資料夾，只改名），industry = 產業報告（改名並搬到「報告短評/產業報告」）"
         required: true
         default: "tw"
         type: choice
         options:
           - "tw"
           - "us"
+          - "industry"
       source_folder_id:
         description: "來源資料夾 ID（放未更名 PDF 的資料夾，如「未更名」）"
         required: true
@@ -57,6 +58,8 @@ jobs:
           ARGS="--source-folder-id ${{ inputs.source_folder_id }} --target-folder-id ${{ inputs.target_folder_id }}"
           if [ "${{ inputs.market }}" = "us" ]; then
             ARGS="$ARGS --config brokers_us.yaml"
+          elif [ "${{ inputs.market }}" = "industry" ]; then
+            ARGS="$ARGS --config brokers_industry.yaml"
           fi
           if [ -n "${{ inputs.move_file_ids }}" ]; then
             ARGS="$ARGS --move-file-ids ${{ inputs.move_file_ids }}"

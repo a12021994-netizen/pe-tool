@@ -3,7 +3,8 @@
 
 命名規則由設定檔的 filename_template 決定，台股預設是
 股票代碼-股票名稱-YYYYMM-券商名稱.pdf，美股（brokers_us.yaml）是
-股票代碼-YYYYMM-券商名稱.pdf。
+股票代碼-YYYYMM-券商名稱.pdf，產業報告（brokers_industry.yaml）是
+報告名稱-YYYYMM-券商名稱.pdf。
 
 用法：
     python rename_pdfs.py \
@@ -14,7 +15,8 @@
 
 需要環境變數 GDRIVE_SA_KEY，內容是 Google service account 的 JSON 金鑰全文。
 券商辨識與擷取規則放在同目錄的設定檔：台股是 brokers.yaml，美股是
-brokers_us.yaml，兩邊各自獨立，之後要支援新券商只要改對應的設定檔即可。
+brokers_us.yaml，產業報告是 brokers_industry.yaml，彼此獨立，之後要支援新
+券商只要改對應的設定檔即可。
 """
 from __future__ import annotations
 
@@ -49,8 +51,9 @@ def get_drive_service():
 
 def load_config(config_name: str) -> dict:
     """讀取設定檔。除了 brokers 清單之外，還可以有：
-    - filename_template：新檔名格式，可用 {code} {name} {yyyymm} {broker}，
-      省略時用台股的「代碼-名稱-年月-券商」
+    - filename_template：新檔名格式，可用 {yyyymm} {broker} 加上 extract 底下
+      每個規則的名稱（台股是 {code} {name}，產業報告是 {title}），省略時用
+      台股的「代碼-名稱-年月-券商」
     - name_aliases：股票名稱對照表，例如 {華擎科技: 華擎}，讓不同券商對同一家
       公司的不同寫法統一成同一個名稱
     - already_named_pattern：符合這個正規表示式的檔名視為「已經改好名」，
@@ -126,11 +129,21 @@ def broker_haystack(broker: dict, content_text: str, filename: str) -> str:
 
 
 def detect_broker(content_text: str, filename: str, brokers: list[dict]) -> dict | None:
+    """match.contains 任一個關鍵字出現就算命中；另外可以加：
+    - requires：這些關鍵字必須「全部」出現（例如產業報告要同時是凱基的報告）
+    - excludes：這些關鍵字只要出現一個就不算命中（例如凱基個股規則要避開
+      同樣印著 kgi.com 的產業報告，不然會把報告裡提到的某檔股票誤當成主角）
+    """
     for broker in brokers:
         haystack = broker_haystack(broker, content_text, filename)
-        for keyword in broker["match"]["contains"]:
-            if keyword in haystack:
-                return broker
+        match = broker["match"]
+        if not any(keyword in haystack for keyword in match["contains"]):
+            continue
+        if not all(keyword in haystack for keyword in match.get("requires", [])):
+            continue
+        if any(keyword in haystack for keyword in match.get("excludes", [])):
+            continue
+        return broker
     return None
 
 
@@ -179,16 +192,21 @@ def extract_one(text: str, rule: dict) -> str | None:
     return match.group(match.lastindex or 1)
 
 
-def extract_fields(content_text: str, filename: str, broker: dict) -> tuple[str, str, str] | None:
-    """回傳 (股票代碼, 股票名稱, YYYYMM)，抓不到就回傳 None。"""
+def extract_fields(content_text: str, filename: str, broker: dict) -> dict[str, str] | None:
+    """依 extract 底下每個規則擷取欄位，回傳 {規則名稱: 內容, ..., "yyyymm": 年月}，
+    任何一個抓不到就回傳 None。台股規則是 code、name，美股只有 code（檔名不含
+    股票名稱），產業報告是 title；date 一定要有，會轉成 yyyymm。"""
     text = broker_haystack(broker, content_text, filename)
     extract = broker["extract"]
 
-    code = extract_one(text, extract["code"])
-    # 美股檔名不含股票名稱，該市場的設定檔可以不寫 extract.name
-    name = extract_one(text, extract["name"]) if "name" in extract else ""
-    if code is None or name is None:
-        return None
+    fields: dict[str, str] = {}
+    for key, rule in extract.items():
+        if key == "date":
+            continue
+        value = extract_one(text, rule)
+        if value is None:
+            return None
+        fields[key] = value.strip()
 
     # date 規則可以用 source 覆寫整個券商預設的來源：例如代碼/名稱在 PDF
     # 內文裡很穩定，但內文完全沒印日期、只有原始檔名裡才有（見台新證券），
@@ -201,18 +219,20 @@ def extract_fields(content_text: str, filename: str, broker: dict) -> tuple[str,
     if yyyymm is None:
         return None
 
-    return code.strip(), name.strip(), yyyymm
+    fields["yyyymm"] = yyyymm
+    return fields
 
 
 def sanitize(part: str) -> str:
-    # Google Drive 檔名不能有 / ，順手把常見會搞亂檔名的符號清掉
-    return re.sub(r'[\\/:*?"<>|]', "", part).strip()
+    # 報告標題常有冒號、斜線（例如「科技資金的避風港：IPC」，PDF 文字經 NFKC
+    # 後變成半形），換回全形保留原意；其餘常見會搞亂檔名的符號直接清掉
+    part = part.replace(":", "：").replace("/", "／")
+    return re.sub(r'[\\*?"<>|]', "", part).strip()
 
 
-def build_filename(template: str, code: str, name: str, yyyymm: str, display_name: str) -> str:
-    return template.format(
-        code=sanitize(code), name=sanitize(name), yyyymm=yyyymm, broker=sanitize(display_name)
-    )
+def build_filename(template: str, fields: dict[str, str], display_name: str) -> str:
+    values = {key: sanitize(value) for key, value in fields.items()}
+    return template.format(**values, broker=sanitize(display_name))
 
 
 def move_files(service, file_ids: str, target_folder_id: str, dry_run: bool) -> None:
@@ -249,7 +269,8 @@ def main() -> None:
     parser.add_argument(
         "--config",
         default=DEFAULT_CONFIG,
-        help="券商規則設定檔：台股 brokers.yaml（預設）、美股 brokers_us.yaml",
+        help="券商規則設定檔：台股 brokers.yaml（預設）、美股 brokers_us.yaml、"
+        "產業報告 brokers_industry.yaml",
     )
     parser.add_argument(
         "--dry-run",
@@ -295,13 +316,13 @@ def main() -> None:
 
         fields = extract_fields(text, old_name, broker)
         if fields is None:
-            print(f"[略過] {old_name}：命中券商「{broker['name']}」但抓不到股票代碼/名稱/日期")
+            print(f"[略過] {old_name}：命中券商「{broker['name']}」但抓不到檔名需要的欄位或日期")
             skipped += 1
             continue
 
-        code, name, yyyymm = fields
-        name = aliases.get(name, name)
-        new_name = build_filename(template, code, name, yyyymm, broker["display_name"])
+        if "name" in fields:
+            fields["name"] = aliases.get(fields["name"], fields["name"])
+        new_name = build_filename(template, fields, broker["display_name"])
         print(f"{old_name}  ->  {new_name}")
 
         if not args.dry_run:
