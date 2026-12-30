@@ -3,7 +3,8 @@
 # 每一份 PDF 會依序比對下面每個券商區塊的 match.contains 關鍵字（只要有一個出現在
 # PDF 前兩頁文字裡就算命中，由上而下比對，第一個命中的就採用），命中後就用該區塊
 # 的 extract 規則去擷取股票代碼、股票名稱、報告日期，並用 display_name 當作檔名
-# 裡的券商名稱。
+# 裡的券商名稱。match 底下還可以加 requires（這些關鍵字要「全部」出現）跟
+# excludes（這些關鍵字出現任一個就不算命中）。
 #
 # source（可省略，預設 content）：
 #   - content  → match.contains 跟 extract 的 pattern 都是比對 PDF 前兩頁文字內容
@@ -149,6 +150,13 @@ brokers:
         - "凱基投顧"
         - "凱基證券投資顧問股份有限公司"
         - "kgi.com"
+      # 凱基產業報告（版頭「產業報告」或「Radar Monthly」）也印著 kgi.com，而
+      # 且內文會列出好幾檔推薦個股，套個股規則會把其中一檔誤當成報告主角（實
+      # 際試過會改成「3017-金像電」，連代碼跟名稱都對不上），所以排除掉，交給
+      # brokers_industry.yaml 處理。凱基個股報告（動態更新）不會出現這兩個詞。
+      excludes:
+        - "產業報告"
+        - "Radar Monthly"
     extract:
       # 報告內文格式有兩種：
       # (1) 「動態更新」類報告：台灣 股票名稱 \n (股票代碼.TW/股票代碼 TT)，

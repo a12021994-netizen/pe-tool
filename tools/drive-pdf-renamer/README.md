@@ -100,3 +100,23 @@ Email 一樣：
   命中、或抓出來的代碼/名稱/日期不對，照 `brokers.yaml` 檔案裡的說明調整
   該券商的 `match.contains` 或 `extract` 規則即可，不用改到
   `rename_pdfs.py`。
+
+## 產業報告
+
+產業報告跟個股報告一樣上傳到「未更名」，規則另外放在 `brokers_industry.yaml`：
+
+| | 產業報告 |
+|---|---|
+| 規則檔 | `brokers_industry.yaml` |
+| 新檔名 | `科技資金的避風港：IPC-202612-凱基.pdf`（報告名稱-年月-券商） |
+| 資料夾 | 從「未更名」改名後搬到「報告短評/產業報告」 |
+
+執行 workflow 時 **market** 選 `industry`，**source_folder_id** 填「未更名」的
+ID（`1ZZ6aTuPH4kz42NHgJI4HONGNEtvZd-xL`），**target_folder_id** 填「報告短評/產業
+報告」的 ID（`1k874Ph3o0kXfRMDx_4oarxguQgezUytl`）。「報告短評/產業報告」資料夾也
+要照上面第 3 步分享給 service account（編輯者）。
+
+報告名稱用的是報告封面的大標題。目前只有凱基的規則（用 2026/12 的四份實際報告
+驗證過）；其他券商的產業報告會印出「沒有任何券商規則命中」並略過。台股模式也會
+自動略過凱基的產業報告，不會誤把報告裡提到的某檔股票當成主角來改名，所以同一
+個「未更名」資料夾可以混放個股報告跟產業報告，台股、產業報告各跑一次即可。
